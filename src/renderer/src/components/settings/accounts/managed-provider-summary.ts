@@ -5,6 +5,7 @@ import {
   getProviderAccountRuntime,
   providerAccountIsActiveInView
 } from '../../provider-accounts/provider-account-visibility'
+import { isUnprovenClaudeSignOut } from '#shared/agent-accounts/claude/claude-system-default-auth-warning'
 import { cliLoginLabel } from '#shared/agent-accounts/cli-login-label'
 import { claudeAccountReading } from './claude/ClaudeSignInAgain'
 import type { AccountsPaneSectionModel } from './accounts-pane-types'
@@ -29,11 +30,16 @@ export function managedProviderSummary(
   const systemActive = loaded && (codex ? model.systemCodexActive : model.systemClaudeActive)
   const usage = codex ? model.codexAccountUsage : model.claudeAccountUsage
   const runtime = model.accountRuntime
-  const systemUsage = getObservedAccountUsage(usage, {
+  const systemReading = getObservedAccountUsage(usage, {
     accountId: null,
     runtime: runtime.runtime,
     wslDistro: runtime.wslDistro ?? null
   })
+  // The row says "Not signed in" for such a reading, which isn't known here.
+  const systemUsage =
+    !codex && isUnprovenClaudeSignOut({ runtime: runtime.runtime, reading: systemReading })
+      ? null
+      : systemReading
   const warning = codex
     ? model.activeCodexAuthWarning
     : current && 'needsSignIn' in current && current.needsSignIn

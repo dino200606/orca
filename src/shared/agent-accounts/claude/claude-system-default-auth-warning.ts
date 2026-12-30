@@ -31,6 +31,18 @@ export function getClaudeSystemDefaultAuthWarning(args: {
   return null
 }
 
+/** In WSL a read that found no login can also mean an API key, so it proves no sign-out. */
+export function isUnprovenClaudeSignOut(
+  args: Parameters<typeof getClaudeSystemDefaultAuthWarning>[0]
+): boolean {
+  return (
+    args.runtime === 'wsl' &&
+    args.reading !== null &&
+    readingNeedsSignIn(args.reading) &&
+    getClaudeSystemDefaultAuthWarning(args) === null
+  )
+}
+
 /** Whether the Claude CLI's own login is known to be unusable. Unlike the warning, it also counts a
  *  read that was skipped because no credentials were found. */
 export function claudeCliLoginIsSignedOut(
@@ -38,7 +50,7 @@ export function claudeCliLoginIsSignedOut(
 ): boolean {
   return (
     getClaudeSystemDefaultAuthWarning(args) !== null ||
-    (args.reading !== null && readingNeedsSignIn(args.reading))
+    (args.reading !== null && readingNeedsSignIn(args.reading) && !isUnprovenClaudeSignOut(args))
   )
 }
 

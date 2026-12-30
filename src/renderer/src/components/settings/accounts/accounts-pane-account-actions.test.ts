@@ -8,7 +8,10 @@ import {
   CODEX_LOGIN_CANCELLED_MESSAGE,
   CODEX_SIGN_IN_CLOSED_EARLY_MESSAGE
 } from '../../../../../shared/agent-accounts/codex/codex-auth-errors'
-import { getClaudeCliLoginState } from '#shared/agent-accounts/claude/claude-system-default-auth-warning'
+import {
+  claudeCliLoginIsSignedOut,
+  getClaudeCliLoginState
+} from '#shared/agent-accounts/claude/claude-system-default-auth-warning'
 import { CLAUDE_SIGN_IN_CLOSED_EARLY_MESSAGE } from '../../../../../shared/agent-accounts/claude/claude-sign-in-link'
 import { indexAccountUsageObservations } from '#shared/agent-usage/rate-limits/account-usage-observations'
 import type { ProviderRateLimits } from '#shared/agent-usage/rate-limits/rate-limit-types'
@@ -556,6 +559,16 @@ describe('getClaudeCliLoginState', () => {
       getClaudeCliLoginState({ runtime: 'host', reading: r, needsRead: true })
     expect(state(reading)).toBe(expected)
     expect(state({ ...reading, status: 'fetching' })).toBe(expected)
+  })
+
+  // In WSL an API key also reads as no login; calling it signed out sends someone to sign in for nothing.
+  it.each([
+    ['wsl', none, false],
+    ['wsl', { ...none, status: 'fetching' as const }, false],
+    ['wsl', ranOut, true],
+    ['host', none, true]
+  ] as const)('%s: counts only a proven sign-out', (runtime, reading, signedOut) => {
+    expect(claudeCliLoginIsSignedOut({ runtime, reading })).toBe(signedOut)
   })
 
   it('claims neither a login nor its absence before the first read, unless an address is known', () => {
