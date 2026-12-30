@@ -67,7 +67,8 @@ export function ProviderSettings({
     provider: getAgentLabel(provider)
   })
   const off = model.switchingProviders?.isOff(provider) === true
-  const switching = canRotate ? model.switchingProviders : undefined
+  // Accounts inside WSL never switch by themselves; the choice belongs to the computer's own accounts.
+  const switching = canRotate && onHost ? model.switchingProviders : undefined
   const about =
     provider === 'codex'
       ? t('accounts.directory.codexSessions', 'Only new Codex sessions use the selected account.')
