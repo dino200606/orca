@@ -1,0 +1,144 @@
+name: Desktop account switch smoke
+on:
+  push:
+    branches: [qa-claude-report-read-41395]
+permissions:
+  contents: read
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 32
+    env:
+      ORCA_BACKGROUND_LAUNCH: '1'
+      QA_HEAD: 415906ecdb6e42bbdca08fb78914cdaebc86c0c5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Stage desktop scenario
+        shell: bash
+        run: cp "config/scripts/desktop-$(node -p process.platform | tr -d '\r').cjs" "$RUNNER_TEMP/desktop.cjs"
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ env.QA_HEAD }}
+          persist-credentials: false
+      - uses: ./.github/actions/install-node-dependencies
+        with:
+          native-runtime: node
+          restore-xterm-build: 'true'
+          cache-electron-package: 'true'
+          cache-pnpm-store: 'false'
+          persist-native-cache: 'false'
+      - name: Verify pinned agent
+        shell: bash
+        run: |
+          python3 - <<'PYTHON'
+          import sys,os,hashlib,tarfile,urllib.request,shutil,tempfile,pathlib
+          assert os.environ['RUNNER_ENVIRONMENT']=='github-hosted'
+          pin={"linux": {"version": "1.6.5", "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.5-6320729260687360/linux-x64/cli_linux_x64.tar.gz", "sha512": "3b9749fb83e1b10b22aa168449467d417b216a1dac595d574453f86c7f8022c46004381f9d5bf8898b44dd5bbc6cbacc9abc3c4b338dbcafb02f4962f36bb1f8"}, "darwin": {"version": "1.6.5", "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.5-6320729260687360/darwin-arm/cli_mac_arm64.tar.gz", "sha512": "f8d6ea8fe9a4bc9c40dac0d88dd678d4567a27018b72542827d2b6fd00be47713680f3db7583db1abba135777145991f6eb954ef66175c1f715ef4e764d5aa7c"}, "win32": {"version": "1.6.5", "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.5-6320729260687360/windows-x64/cli_windows_x64.exe", "sha512": "4d119ea447aa8a49693c73126df61e3b33bd99b55c0535f745818f50e9e956ea3e2d9e2f730e9194c25a78892401715ba82d3c52bf13b13f9a0a341fc67e7eb3"}}[sys.platform]
+          path=pathlib.Path(tempfile.mkdtemp())
+          exe=path/('agy.exe' if sys.platform=='win32' else 'agy')
+          payload=path/'download'
+          with urllib.request.urlopen(pin['url'],timeout=90) as src,payload.open('wb') as out:shutil.copyfileobj(src,out)
+          if hashlib.sha512(payload.read_bytes()).hexdigest()!=pin['sha512']: raise ValueError('checksum')
+          if sys.platform=='win32':payload.rename(exe)
+          else:
+              with tarfile.open(payload) as tar:
+                  item=tar.getmember('antigravity')
+                  assert item.isfile()
+                  with tar.extractfile(item) as src,exe.open('xb') as out:shutil.copyfileobj(src,out)
+              exe.chmod(0o700)
+          print('RECOVERY verified agy',pin['version'])
+          with open(os.environ['GITHUB_ENV'],'a') as f:print('QA_AGY='+str(exe),file=f)
+          PYTHON
+      - name: Build and verify Windows desktop
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          QA_HOST: ${{ runner.environment }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          if ($env:QA_HOST -ne "github-hosted" -or (git rev-parse HEAD) -ne $env:QA_HEAD) { throw 'runner or revision mismatch' }
+          $env:ORCA_BUILD_IDENTITY = 'rc'
+          pnpm run build:electron-vite
+          if ($LASTEXITCODE) { throw 'desktop build failed' }
+          pnpm run ensure:electron-runtime
+          if ($LASTEXITCODE) { throw 'electron runtime failed' }
+          if (cmdkey.exe /list | Select-String 'antigravity|gemini') { throw 'unexpected login' }
+          if (!$env:QA_AGY) { throw 'CLI missing' }
+          $env:PATH = (Split-Path $env:QA_AGY) + ';' + $env:PATH
+          node "$env:RUNNER_TEMP/desktop.cjs"
+      - name: Build and verify Unix desktop
+        if: runner.os != 'Windows'
+        shell: bash
+        env:
+          QA_HOST: ${{ runner.environment }}
+          ORCA_BUILD_IDENTITY: rc
+        run: |
+          set -euo pipefail
+          test "$QA_HOST" = github-hosted
+          test "$(git rev-parse HEAD)" = "$QA_HEAD"
+          pnpm run build:electron-vite
+          pnpm run ensure:electron-runtime
+          if test "$RUNNER_OS" = Linux; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends gnome-keyring libsecret-tools xvfb xauth
+            umask 077
+            unset DBUS_SESSION_BUS_ADDRESS GNOME_KEYRING_CONTROL SSH_AUTH_SOCK WAYLAND_DISPLAY
+            export HOME="$RUNNER_TEMP/private" XDG_RUNTIME_DIR="$RUNNER_TEMP/run" XDG_DATA_DIRS="$RUNNER_TEMP/empty"
+            export XDG_CONFIG_HOME=$HOME/.config XDG_DATA_HOME=$HOME/.local/share XDG_CACHE_HOME=$HOME/.cache
+            mkdir -p "$HOME/.local/share/keyrings" "$HOME/.config" "$HOME/.cache" "$XDG_RUNTIME_DIR" "$XDG_DATA_DIRS"
+            echo "<busconfig><type>session</type><listen>unix:path=$XDG_RUNTIME_DIR/bus</listen><auth>EXTERNAL</auth><policy context=\"default\"><allow send_destination=\"*\" eavesdrop=\"true\"/><allow eavesdrop=\"true\"/><allow own=\"*\"/></policy></busconfig>" > "$HOME/bus.conf"
+            dbus-daemon --config-file="$HOME/bus.conf" --nofork &
+            bus=$!
+            trap 'kill "$bus" 2>/dev/null || true' EXIT
+            sleep 1
+            export DBUS_SESSION_BUS_ADDRESS=unix:path=$XDG_RUNTIME_DIR/bus
+            function owner_pid(){ gdbus call --address "$DBUS_SESSION_BUS_ADDRESS" --dest org.freedesktop.DBus --object-path /org/freedesktop/DBus --method org.freedesktop.DBus.GetConnectionUnixProcessID "$1"; }
+            test "$(owner_pid org.freedesktop.DBus)" = "(uint32 $bus,)"
+            gnome-keyring-daemon --foreground --unlock --components=secrets --control-directory="$XDG_RUNTIME_DIR/keyring" <<<"" > "$HOME/key.log" 2>&1 &
+            key=$!
+            trap 'kill "$key" "$bus" 2>/dev/null || true' EXIT
+            timeout 12 gdbus wait --address "$DBUS_SESSION_BUS_ADDRESS" org.freedesktop.secrets
+            test "$(owner_pid org.freedesktop.secrets)" = "(uint32 $key,)"
+            export PRIVATE_CHECKED=yes GNOME_KEYRING_CONTROL="$XDG_RUNTIME_DIR/keyring"
+            echo 'RECOVERY sealed bus and keyring PIDs verified before launch'
+          fi
+          test -n "${QA_AGY:-}" || { echo 'RECOVERY missing CLI'; exit 1; }
+          export PATH="$(dirname "$QA_AGY"):$PATH"
+          if test "$RUNNER_OS" = Linux; then
+            xvfb-run -a node "$RUNNER_TEMP/desktop.cjs"
+          else
+            node "$RUNNER_TEMP/desktop.cjs"
+          fi
+
+      - name: Read the report snapshot through both journal readers
+        if: always()
+        shell: bash
+        run: |
+          test -f "$RUNNER_TEMP/report.db"
+          file=src/main/native-chat/agent-session-journal/status/journal-usage-limit-blockers.test.ts
+          cat >> "$file" <<'TEST'
+          it('reads a packaged report snapshot',async()=>{
+            const fs=await import('node:fs')
+            const dir=process.env.RUNNER_TEMP
+            const sessionId=fs.readFileSync(dir+'/chat.txt','utf8')
+            const db=new Database(dir+'/report.db')
+            try{
+              const epoch=db.prepare('SELECT epoch FROM journal_chat_state WHERE session_id=?').get(sessionId).epoch
+              const scope=new JournalSqlScope(db,sessionId,epoch)
+              const cut=readJournalSqlUsageLimitCut(new JournalSqlStatusContext(scope))
+              const full=readJournalDomainItems(db,{sessionId,epoch},{kind:'items-by-kind',kinds:['turn','message','status'],afterOrdinal:-1,limit:100})
+              const client=latestNativeChatUsageLimitCut(full.items,[])
+              const turns=full.items.filter(x=>x.body.kind==='turn')
+              console.log('RECOVERY persisted journal',JSON.stringify({hostReset:cut?.resetsAt,clientReset:client?.resetsAt,turns:turns.map(x=>[x.body.outcome,x.itemId===x.body.userItemId,x.body.originCallIds?.length]),hostFirst:cut?.turnItemId===turns[0].itemId,clientFirst:client?.turnItemId===turns[0].itemId}))
+              expect(cut?.turnItemId).toBe(turns[0].itemId)
+              expect(client?.turnItemId).toBe(turns[0].itemId)
+            }finally{db.close()}
+          })
+          TEST
+          pnpm test "$file" --maxWorkers=2 --silent=false --reporter=verbose -t 'reads a packaged report snapshot'
