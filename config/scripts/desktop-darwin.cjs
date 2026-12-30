@@ -163,6 +163,11 @@ async function test(scenario,index){
      log('Stop path: graceful')
      await boot()
      log('restarted',Date.now())
+     const {page:tail}=await rpc('agentSession.history',{sessionId:chat,direction:'tail',limit:1})
+     const {page:older}=await rpc('agentSession.history',{sessionId:chat,direction:'before',cursor:tail.window.oldest,limit:100})
+     const reset=rows().find(x=>x.failure?.kind==='usageLimitReached').failure.usageLimit.resetsAt
+     write(join(temp,'reopen.json'),JSON.stringify({tail,older,reset}))
+     log('reopened',tail.latestTurn?.turn?.originCallIds?.length,reset)
    }
    if(mode==='claude'){
       await require('node:sqlite').backup(db,join(temp,'report.db'))

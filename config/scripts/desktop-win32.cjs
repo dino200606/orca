@@ -158,6 +158,11 @@ async function test(scenario,index){
      log('Stop path: graceful')
      await boot()
      log('restarted',Date.now())
+     const {page:tail}=await rpc('agentSession.history',{sessionId:chat,direction:'tail',limit:1})
+     const {page:older}=await rpc('agentSession.history',{sessionId:chat,direction:'before',cursor:tail.window.oldest,limit:100})
+     const reset=rows().find(x=>x.failure?.kind==='usageLimitReached').failure.usageLimit.resetsAt
+     write(join(temp,'reopen.json'),JSON.stringify({tail,older,reset}))
+     log('reopened',tail.latestTurn?.turn?.originCallIds?.length,reset)
    }
    if(mode==='claude'){
       await require('node:sqlite').backup(db,join(temp,'report.db'))
@@ -178,7 +183,7 @@ async function test(scenario,index){
  }catch(e){
  if(db)log(mode,'journal',db.prepare('select payload_json from journal_items order by ordinal desc limit 8').all().map(r=>JSON.parse(r.payload_json).body).map(x=>[x.kind,x.failure?.kind,x.state,x.outcome]))
  throw e
- }finally{db?.close();if(desktop)await Promise.race([desktop.close(),sleep(90000).then(()=>{throw Error('close timed out')})]);clear();log(mode,'closed')}
+ }finally{db?.close();if(desktop){const child=desktop.process();await desktop.evaluate(({app})=>{setImmediate(()=>app.quit())});await wait(()=>child.exitCode!==null,90000)};clear();log(mode,'closed')}
 }
 async function main(){
  assert(process.platform==='win32'&&process.env.QA_HOST==='github-hosted'&&process.env.GITHUB_ACTIONS==='true'&&run('git',['rev-parse','HEAD']).trim()===head,'host or revision mismatch')
