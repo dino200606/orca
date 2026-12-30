@@ -1,7 +1,7 @@
 name: Desktop account switch smoke
 on:
   push:
-    branches: [qa-claude-report-read-41395]
+    branches: [qa-combined-41395]
 permissions:
   contents: read
 jobs:

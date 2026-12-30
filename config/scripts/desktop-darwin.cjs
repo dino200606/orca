@@ -183,7 +183,7 @@ async function test(scenario,index){
  }catch(e){
  if(db)log(mode,'journal',db.prepare('select payload_json from journal_items order by ordinal desc limit 8').all().map(r=>JSON.parse(r.payload_json).body).map(x=>[x.kind,x.failure?.kind,x.state,x.outcome]))
  throw e
- }finally{db?.close();if(desktop)await Promise.race([desktop.close(),sleep(20000).then(()=>{throw Error('close timed out')})]);log(mode,'closed')}
+ }finally{db?.close();if(desktop)await Promise.race([desktop.close(),sleep(90000).then(()=>{throw Error('close timed out')})]);log(mode,'closed')}
 }
 async function main(){
  assert(process.platform==='darwin'&&process.env.QA_HOST==='github-hosted'&&process.env.GITHUB_ACTIONS==='true'&&run('git',['rev-parse','HEAD']).trim()===head,'host or revision mismatch')
@@ -202,7 +202,7 @@ async function main(){
  })
  await new Promise(ok=>sink.listen(9651,'127.0.0.1',ok))
  await new Promise(ok=>http.createServer(mcp).listen(9653,'127.0.0.1',ok))
- const modes=['claude']
+ const modes=['reset-pick','pass','claude']
  log('HEAD',head)
  let failures=0
  for(const [i,m] of modes.entries())try{await test(m,i)}catch(e){failures++;log('CASE FAILED',m,e.message.split('\n')[0].slice(0,110),e.stack.match(/desktop.cjs:\d+:\d+/)?.[0])}

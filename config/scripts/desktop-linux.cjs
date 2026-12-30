@@ -196,7 +196,7 @@ async function main(){
  })
  await new Promise(ok=>sink.listen(9651,'127.0.0.1',ok))
  await new Promise(ok=>http.createServer(mcp).listen(9653,'127.0.0.1',ok))
- const modes=['claude']
+ const modes=['reset-pick','pass','claude']
  log('HEAD',head)
  let failures=0
  for(const [i,m] of modes.entries())try{await test(m,i)}catch(e){failures++;log('CASE FAILED',m,e.message.split('\n')[0].slice(0,110),e.stack.match(/desktop.cjs:\d+:\d+/)?.[0])}
